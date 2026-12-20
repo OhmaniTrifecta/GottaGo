@@ -686,14 +686,14 @@ function wireMapSearch() {
     const t = q.value.trim(); const tl = t.toLowerCase();
     const mine = Object.values(db.places).filter(p => tl && p.name.toLowerCase().includes(tl)).slice(0, 4).map(p => ({ name: p.name, sub: (p.status === 'visited' ? '✓ Been there · ' : '⭐ Wishlist · ') + p.country, o: { name: p.name, country: p.country, lat: p.lat, lon: p.lon, starterId: p.starterId, placeId: p.id } }));
     const st = starterMatches(t).filter(d => !mine.some(m => m.o.starterId === d.id)).map(d => ({ name: d.n, sub: d.c + (d.port ? ' · 🚢 cruise port' : ''), o: { name: d.n, country: d.c, lat: d.lat, lon: d.lon, starterId: d.id } }));
-    rows = [...mine, ...st].slice(0, 8); draw();
+    rows = [...mine, ...st].slice(0, 8); if (document.activeElement === q) draw();
     clearTimeout(msT); if (t.length < 2) return;
     msT = setTimeout(async () => {
       try {
         const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&name=' + encodeURIComponent(t)); const j = await r.json();
         if (q.value.trim() !== t) return;
         for (const g of j.results || []) { const o = { name: g.name, country: [g.admin1, g.country].filter(Boolean).join(', '), lat: g.latitude, lon: g.longitude }; if (rows.some(x => km(x.o, o) < 25)) continue; rows.push({ name: g.name, sub: o.country, o }); }
-        rows = rows.slice(0, 10); draw();
+        rows = rows.slice(0, 10); if (document.activeElement === q) draw();
       } catch (e) {}
     }, 300);
   };

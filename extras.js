@@ -161,6 +161,7 @@ function thingsToDo(el, o, trip) {
   showLm();
 }
 
+const COUNTRY_FACTS = {PT:'EUR|Euro|€|Portuguese|right|+351',ES:'EUR|Euro|€|Spanish|right|+34',FR:'EUR|Euro|€|French|right|+33',GB:'GBP|Pound sterling|£|English|left|+44',IT:'EUR|Euro|€|Italian|right|+39',NL:'EUR|Euro|€|Dutch|right|+31',IE:'EUR|Euro|€|English, Irish|left|+353',IS:'ISK|Icelandic króna|kr|Icelandic|right|+354',CH:'CHF|Swiss franc|CHF|German, French, Italian|right|+41',CZ:'CZK|Czech koruna|Kč|Czech|right|+420',AT:'EUR|Euro|€|German|right|+43',DE:'EUR|Euro|€|German|right|+49',HR:'EUR|Euro|€|Croatian|right|+385',GR:'EUR|Euro|€|Greek|right|+30',TR:'TRY|Turkish lira|₺|Turkish|right|+90',NO:'NOK|Norwegian krone|kr|Norwegian|right|+47',BE:'EUR|Euro|€|Dutch, French, German|right|+32',DK:'DKK|Danish krone|kr|Danish|right|+45',SE:'SEK|Swedish krona|kr|Swedish|right|+46',FI:'EUR|Euro|€|Finnish, Swedish|right|+358',PL:'PLN|Polish złoty|zł|Polish|right|+48',HU:'HUF|Hungarian forint|Ft|Hungarian|right|+36',MT:'EUR|Euro|€|Maltese, English|left|+356',MC:'EUR|Euro|€|French|right|+377',AE:'AED|UAE dirham|د.إ|Arabic|right|+971',JO:'JOD|Jordanian dinar|JD|Arabic|right|+962',EG:'EGP|Egyptian pound|E£|Arabic|right|+20',MA:'MAD|Moroccan dirham|DH|Arabic, Berber, French|right|+212',IL:'ILS|Israeli shekel|₪|Hebrew, Arabic|right|+972',QA:'QAR|Qatari riyal|QR|Arabic|right|+974',SA:'SAR|Saudi riyal|SR|Arabic|right|+966',ZA:'ZAR|South African rand|R|English, Afrikaans, Zulu + 9 more|left|+27',KE:'KES|Kenyan shilling|KSh|Swahili, English|left|+254',TZ:'TZS|Tanzanian shilling|TSh|Swahili, English|left|+255',JP:'JPY|Japanese yen|¥|Japanese|left|+81',KR:'KRW|South Korean won|₩|Korean|right|+82',CN:'CNY|Chinese yuan|¥|Chinese|right|+86',SG:'SGD|Singapore dollar|S$|English, Malay, Mandarin, Tamil|left|+65',TH:'THB|Thai baht|฿|Thai|left|+66',ID:'IDR|Indonesian rupiah|Rp|Indonesian|left|+62',VN:'VND|Vietnamese đồng|₫|Vietnamese|right|+84',PH:'PHP|Philippine peso|₱|Filipino, English|right|+63',MY:'MYR|Malaysian ringgit|RM|Malay|left|+60',IN:'INR|Indian rupee|₹|Hindi, English|left|+91',AU:'AUD|Australian dollar|A$|English|left|+61',NZ:'NZD|New Zealand dollar|NZ$|English, Māori|left|+64',MX:'MXN|Mexican peso|$|Spanish|right|+52',CR:'CRC|Costa Rican colón|₡|Spanish|right|+506',PE:'PEN|Peruvian sol|S/|Spanish, Quechua|right|+51',BR:'BRL|Brazilian real|R$|Portuguese|right|+55',AR:'ARS|Argentine peso|$|Spanish|right|+54',CO:'COP|Colombian peso|$|Spanish|right|+57',CL:'CLP|Chilean peso|$|Spanish|right|+56',EC:'USD|US dollar|$|Spanish|right|+593',PA:'PAB|Panamanian balboa (US dollars used)|B/.|Spanish|right|+507',GT:'GTQ|Guatemalan quetzal|Q|Spanish|right|+502',HN:'HNL|Honduran lempira|L|Spanish|right|+504',BZ:'BZD|Belize dollar|BZ$|English|right|+501',DO:'DOP|Dominican peso|RD$|Spanish|right|+1',AW:'AWG|Aruban florin|ƒ|Dutch, Papiamento|right|+297',JM:'JMD|Jamaican dollar|J$|English|left|+1',BS:'BSD|Bahamian dollar (US dollars accepted)|B$|English|left|+1',KY:'KYD|Cayman dollar|CI$|English|left|+1',SX:'XCG|Caribbean guilder (US dollars widely used)|Cg|Dutch, English|right|+1',MF:'EUR|Euro|€|French|right|+590',BB:'BBD|Barbadian dollar|Bds$|English|left|+1',LC:'XCD|East Caribbean dollar|EC$|English|left|+1',AG:'XCD|East Caribbean dollar|EC$|English|left|+1',CW:'XCG|Caribbean guilder|Cg|Dutch, Papiamento|right|+599',BM:'BMD|Bermudian dollar (US dollars accepted)|$|English|left|+1',HT:'HTG|Haitian gourde|G|French, Haitian Creole|right|+509',TC:'USD|US dollar|$|English|left|+1',VG:'USD|US dollar|$|English|left|+1',KN:'XCD|East Caribbean dollar|EC$|English|left|+1',GD:'XCD|East Caribbean dollar|EC$|English|left|+1',TT:'TTD|Trinidad and Tobago dollar|TT$|English|left|+1',CU:'CUP|Cuban peso|$|Spanish|right|+53',US:'USD|US dollar|$|English|right|+1',PR:'USD|US dollar|$|Spanish, English|right|+1',VI:'USD|US dollar|$|English|right|+1',CA:'CAD|Canadian dollar|C$|English, French|right|+1'};
 /* ---------- good to know: weather now, currency, language, time, driving side, advisories ---------- */
 const gtkMem = {};
 async function goodToKnow(el, o) {
@@ -174,10 +175,11 @@ async function goodToKnow(el, o) {
       ]);
       const cc = geo && geo.countryCode;
       let country = null, rate = null;
-      if (cc) {
-        country = await fetch(`https://restcountries.com/v3.1/alpha/${cc}?fields=name,currencies,languages,car,idd`).then(r => r.ok ? r.json() : null).catch(() => null);
-        const cur = country && country.currencies && Object.keys(country.currencies)[0];
-        if (cur && cur !== 'USD') { const fx = await fetch('https://open.er-api.com/v6/latest/USD').then(r => r.json()).catch(() => null); rate = fx && fx.rates && fx.rates[cur] ? { cur, v: fx.rates[cur], at: fx.time_last_update_utc } : null; }
+      const f = cc && COUNTRY_FACTS[cc];
+      if (f) {
+        const [cur, name, sym, langs, side, idd] = f.split('|');
+        country = { cur, name, sym, langs, side, idd };
+        if (cur !== 'USD') { const fx = await fetch('https://open.er-api.com/v6/latest/USD').then(r => r.json()).catch(() => null); rate = fx && fx.rates && fx.rates[cur] ? { cur, v: fx.rates[cur], at: fx.time_last_update_utc } : null; }
       }
       return { geo, wx, country, rate, cc };
     })());
@@ -189,15 +191,14 @@ async function goodToKnow(el, o) {
       rows.push(['🕒 Local time', `${new Date(Date.now() + d * 3600e3).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} (${d === 0 ? 'same as you' : (d > 0 ? '+' : '') + d + ' h from you'})`]);
     }
     if (country) {
-      const curK = country.currencies && Object.keys(country.currencies)[0]; const cur = curK && country.currencies[curK];
-      if (cur) rows.push(['💵 Money', `${esc(cur.name)} (${esc(cur.symbol || curK)})${rate ? ` · $1 ≈ ${rate.v < 10 ? rate.v.toFixed(2) : Math.round(rate.v).toLocaleString()} ${esc(curK)}` : curK === 'USD' ? ' · same as home' : ''}`]);
-      if (country.languages) rows.push(['🗣️ Language', esc(Object.values(country.languages).slice(0, 3).join(', '))]);
-      if (country.car && country.car.side) rows.push(['🚗 Driving', `On the ${esc(country.car.side)}`]);
-      if (country.idd && country.idd.root) rows.push(['📞 Calling code', esc(country.idd.root + ((country.idd.suffixes || []).length === 1 ? country.idd.suffixes[0] : ''))]);
+      rows.push(['💵 Money', `${esc(country.name)} (${esc(country.sym)})${rate ? ` · $1 ≈ ${rate.v < 10 ? rate.v.toFixed(2) : Math.round(rate.v).toLocaleString()} ${esc(country.cur)}` : country.cur === 'USD' ? ' · same as home' : ''}`]);
+      rows.push(['🗣️ Language', esc(country.langs)]);
+      rows.push(['🚗 Driving', `On the ${esc(country.side)}`]);
+      rows.push(['📞 Calling code', esc(country.idd)]);
     }
     const abroad = cc && cc !== 'US' && cc !== 'PR' && cc !== 'VI';
     el.innerHTML = `<div class="box"><h3>Good to know</h3>${rows.length ? rows.map(([k, v]) => `<div class="item"><div style="width:130px;flex:none;font-weight:600">${k}</div><div class="grow">${v}</div></div>`).join('') : '<p class="note" style="margin:0">Couldn’t load local info right now.</p>'}
       ${abroad ? `<p style="margin:10px 0 0;font-size:14px">🛂 US passport: check entry rules and the safety level on <a href="https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories.html" target="_blank" rel="noopener">travel.state.gov ↗</a>. Kids need their own passports.</p>` : ''}
-      <p class="note" style="margin:6px 0 0">From Open-Meteo, REST Countries and open.er-api.com${rate ? ' (rate from ' + esc(String(rate.at).slice(5, 16)) + ')' : ''}.</p></div>`;
+      <p class="note" style="margin:6px 0 0">From Open-Meteo and open.er-api.com${rate ? ' (rate from ' + esc(String(rate.at).slice(5, 16)) + ')' : ''}.</p></div>`;
   } catch (e) { el.innerHTML = '<div class="box"><h3>Good to know</h3><p class="note" style="margin:0">Couldn’t load local info right now.</p></div>'; }
 }

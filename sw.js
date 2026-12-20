@@ -1,7 +1,7 @@
 // GottaGo service worker: lets the app open with a weak or missing connection.
 // Pages and scripts: network first, saved copy if slow or offline. Your data lives in the page (localStorage), not here.
-const CACHE = 'gottago-v3';
-const SHELL = ['/', '/app.js?v=3', '/trip.js?v=3', '/extras.js?v=3', '/starter.js?v=3', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.png', '/icon.svg'];
+const CACHE = 'gottago-v4';
+const SHELL = ['/', '/app.js?v=4', '/trip.js?v=3', '/extras.js?v=4', '/starter.js?v=3', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.png', '/icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}));
