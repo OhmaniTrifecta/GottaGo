@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b313d"/><stop offset="1" stop-color="#0c0e12"/></linearGradient>
+<radialGradient id="spot" cx=".5" cy=".42" r=".55"><stop offset="0" stop-color="#2fb29e" stop-opacity=".28"/><stop offset="1" stop-color="#2fb29e" stop-opacity="0"/></radialGradient>
+<linearGradient id="pin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9466"/><stop offset=".6" stop-color="#e5643f"/><stop offset="1" stop-color="#c2461f"/></linearGradient>
+<filter id="ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity=".45"/></filter>
+</defs>
+<rect width="1024" height="1024" rx="0" fill="url(#bg)"/>
+<rect width="1024" height="1024" fill="url(#spot)"/>
+<path d="M150 760 C 300 700, 330 560, 470 600" fill="none" stroke="#e9b44c" stroke-width="22" stroke-linecap="round" stroke-dasharray="2 54" opacity=".95"/>
+<g filter="url(#ds)">
+<path d="M560 170c-130 0-235 105-235 235 0 170 235 430 235 430s235-260 235-430c0-130-105-235-235-235z" fill="url(#pin)"/>
+<circle cx="560" cy="405" r="105" fill="#fffaf0"/>
+<path d="M512 430l120-60c14-7 28 5 22 19-3 7-9 12-16 15l-38 18 6 58-20 10-24-50-34 16-4 26-15 7-4-38-36-17 14-7 29 3z" fill="#1d2129"/>
+</g>
+<circle cx="150" cy="760" r="30" fill="#2fb29e"/>
+</svg>
