@@ -30,7 +30,8 @@ const LS = {
 };
 
 /* ---------- data + sync ---------- */
-let db = LS.get('db', { places: {}, trips: {}, meta: {} });
+let db = LS.get('db', { places: {}, trips: {}, meta: {}, watch: {} });
+for (const c of ['places', 'trips', 'meta', 'watch']) db[c] = db[c] || {};
 let queue = LS.get('queue', []);
 const store = { pass: LS.get('pass', ''), mode: 'starting' }; // mode: cloud | local | offline | locked
 const DEFAULT_SETTINGS = { adults: 2, kids: [14, 10], home: HOME_AP.map(a => a.code), from: 'MCO', theme: 'dark', kidsAsOf: '2026-12' };
@@ -82,7 +83,7 @@ async function boot() {
     if (r.status === 401) { store.mode = 'locked'; openSignIn(); return; }
     if (!r.ok) throw new Error('bad');
     const server = await r.json();
-    const fresh = { places: server.places || {}, trips: server.trips || {}, meta: server.meta || {} };
+    const fresh = { places: server.places || {}, trips: server.trips || {}, meta: server.meta || {}, watch: server.watch || {} };
     for (const o of queue) { if (o.data === null) delete fresh[o.c][o.id]; else fresh[o.c][o.id] = o.data; }
     db = fresh; LS.set('db', db);
     setMode('cloud'); applyTheme(); route(); scheduleFlush();
@@ -273,6 +274,7 @@ const VIEWS = [
   { id: 'trips', label: 'Trips', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>' },
   { id: 'places', label: 'Places', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>' },
   { id: 'map', label: 'Map', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>' },
+  { id: 'saved', label: 'Saved', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/></svg>' },
   { id: 'discover', label: 'Discover', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3z"/></svg>' },
 ];
 function buildTabs() {
@@ -289,6 +291,8 @@ function route() {
   if (v === 'places') renderPlaces();
   if (v === 'map') renderMap();
   if (v === 'discover') renderDiscover();
+  if (v === 'saved') renderSaved();
+  const n = drops().length; $$('nav a[data-v=saved]').forEach(a => a.classList.toggle('dot', n > 0));
 }
 window.addEventListener('hashchange', route);
 
@@ -438,6 +442,7 @@ function openPlace(id) {
   const trips = Object.values(db.trips).filter(t => t.placeId === id);
   openSheet(`<div class="sh"><h2>${esc(p.name)}</h2>${closeBtn}</div><div class="sb stack">
     <div id="wiki"></div>
+    <div class="row" style="justify-content:space-between"><button class="btn sm ${p.fav ? 'acc' : 'ghost'}" id="plFav">${p.fav ? '♥ Favorite' : '♡ Add to favorites'}</button></div>
     <div class="row"><div class="seg"><button data-st="visited" class="${p.status === 'visited' ? 'on' : ''}">Been there</button><button data-st="wish" class="${p.status === 'wish' ? 'on' : ''}">Wishlist</button></div>
       <span class="note">${esc(p.country)}${d && d.port ? ' · 🚢 ' + (d.port === 'home' ? 'cruise home port' : 'cruise port of call') : ''}</span></div>
     <div class="box"><h3>Your rating</h3><div class="stars edit" id="rate">${[1, 2, 3, 4, 5].map(n => `<button data-r="${n}" class="${n <= (p.rating || 0) ? 'on' : ''}" aria-label="${n} stars">★</button>`).join('')}</div>
@@ -450,6 +455,8 @@ function openPlace(id) {
     <div class="box"><h3>What it’s like</h3><div class="chips" id="tags">${TAGS.map(t => `<button class="chip${(p.tags || []).includes(t) ? ' on' : ''}" data-t="${t}">${t}</button>`).join('')}</div></div>
     <div class="box"><h3>Best time to go</h3><div id="plStrip">${monthStrip(p, true)}</div>
       <p class="note" style="margin:8px 0 0">Green is better. Built from ${d ? 'GottaGo’s season and crowd notes plus ' : ''}three years of real weather (average high °F and rainy days) from Open-Meteo.</p></div>
+    <div id="plTodo"></div>
+    <div id="plGtk"></div>
     <div class="box"><h3>Airport</h3><div class="row"><input type="text" id="apc" maxlength="4" style="max-width:120px;text-transform:uppercase" value="${esc(p.airport || '')}" placeholder="e.g. LIS"><span class="note">Used for the flight links.</span></div></div>
     ${trips.length ? `<div class="box"><h3>Trips</h3>${trips.map(t => `<div class="item"><div class="grow"><div class="t">${esc(t.title)}</div><div class="d">${t.start ? fmtD(t.start) : 'No dates yet'}</div></div><button class="btn sm" data-trip="${esc(t.id)}">Open</button></div>`).join('')}</div>` : ''}
     <div class="row"><button class="btn teal" id="plPlan">Plan a trip here</button><a class="btn ghost" href="#map" id="plMap">Show on map</a><button class="btn ghost danger" id="plDel">Delete</button></div>
@@ -484,6 +491,8 @@ function openPlace(id) {
   $('#plMap').onclick = () => { mapFocus = { lat: p.lat, lon: p.lon, spot: { name: p.name, country: p.country, lat: p.lat, lon: p.lon, starterId: p.starterId, placeId: p.id } }; closeSheet(true); };
   $('#plDel').onclick = () => { if (!confirm(`Delete ${p.name}? Its photos and notes go too. Trips stay.`)) return; (p.photos || []).forEach(ph => { if (!ph.local && store.mode === 'cloud') fetch('/api/photo?id=' + encodeURIComponent(ph.id), { method: 'DELETE', headers: { 'x-pass': store.pass } }).catch(() => {}); }); put('places', id, null); closeSheet(true); };
   $$('[data-trip]').forEach(b => b.onclick = () => openTrip(b.dataset.trip));
+  $('#plFav').onclick = () => { p.fav = !p.fav; save(); const b = $('#plFav'); b.className = 'btn sm ' + (p.fav ? 'acc' : 'ghost'); b.textContent = p.fav ? '♥ Favorite' : '♡ Add to favorites'; };
+  if (p.lat != null) { const tr = trips.find(t => t.status !== 'done'); thingsToDo($('#plTodo'), p, tr); goodToKnow($('#plGtk'), p); }
   wikiBlurb(p.name, p.country).then(w => { const el = $('#wiki'); if (el && w) el.innerHTML = `<div class="hero">${w.img ? `<img src="${esc(w.img)}" alt="">` : ''}</div><p style="margin:0">${esc(w.text)} <a href="${esc(w.url)}" target="_blank" rel="noopener">Wikipedia</a></p>`; });
 }
 const wikiMem = {};
@@ -626,10 +635,13 @@ function showSpot(o) {
       <div class="grid2" style="margin-bottom:8px"><label class="field">Leave<input type="date" id="spS" value="${esc(spotState.start)}"></label><label class="field">Return<input type="date" id="spE" value="${esc(spotState.end)}"></label></div>
       <div class="linkgrid">${flightLinks(pseudo, from, ap && ap.code).map(linkBtn).join('')}${linkBtn({ n: 'Rome2Rio', u: r2r, s: 'Every way there + prices' })}${k < 1600 ? linkBtn({ n: 'Drive', u: `https://www.google.com/maps/dir/?api=1&origin=${enc(HOME_CITY[from] || homePoint(from).name)}&destination=${enc(where)}&travelmode=driving`, s: 'Google Maps' }) : ''}</div>
       <p class="note" style="margin:8px 0 0">${ap ? `Flying into ${esc(ap.code)}${ap.k > 20 ? ` (${Math.round(ap.k * .621)} mi away)` : ''}. ` : 'No big airport on file here, so Google Flights searches by name. '}Live fares show when each site opens${spotState.start ? '' : '; add dates for exact prices'}.</p></div>
+    <div id="spotFares"></div>
     <div class="box"><h3>Places to stay</h3><div class="linkgrid">${stayLinks({ ...pseudo, type: 'fly' }, where).slice(0, 4).map(linkBtn).join('')}</div></div>
     ${port ? `<div class="box"><h3>Cruises</h3><p style="margin:0">${esc(port.d.n)} is a ${port.d.port === 'home' ? 'cruise home port' : 'cruise stop'}${port.d.lines ? ' for ' + port.d.lines.map(l => (LINES.find(x => x.k === l) || { n: l }).n).join(', ') : ''}.</p></div>` : ''}
+    <div id="spotTodo"></div>
     <div class="box"><h3>Best time to go</h3><div id="spotStrip">${monthStrip(o, true)}</div></div>
-    <div class="row">${existing ? `<button class="btn ghost" id="spOpen">Open ${esc(existing.name)}</button>` : `<button class="btn" id="spWish">⭐ Wishlist</button><button class="btn" id="spBeen">✓ Been there</button>`}<button class="btn teal" id="spPlan">Plan a trip</button></div>
+    <div id="spotGtk"></div>
+    <div class="row"><button class="btn ${existing && existing.fav ? 'acc' : 'ghost'}" id="spFav">${existing && existing.fav ? '♥' : '♡'} Favorite</button>${existing ? `<button class="btn ghost" id="spOpen">Open ${esc(existing.name)}</button>` : `<button class="btn" id="spWish">⭐ Wishlist</button><button class="btn" id="spBeen">✓ Been there</button>`}<button class="btn teal" id="spPlan">Plan a trip</button></div>
     </div>`}`;
   $('#spotX').onclick = closeSpot;
   if (o.home || pending) return;
@@ -643,6 +655,10 @@ function showSpot(o) {
   if ($('#spWish')) $('#spWish').onclick = () => { make('wish'); updateMapData(); showSpot(o); };
   if ($('#spBeen')) $('#spBeen').onclick = () => { const p = make('visited'); updateMapData(); openPlace(p.id); };
   if ($('#spOpen')) $('#spOpen').onclick = () => openPlace(existing.id);
+  $('#spFav').onclick = () => { const p = existing || make('wish'); p.fav = !p.fav; put('places', p.id, p); updateMapData(); toast(p.fav ? 'Saved to favorites' : 'Removed from favorites'); showSpot(o); };
+  fareBox($('#spotFares'), { from, to: ap && ap.code, toName: o.name, start: spotState.start, end: spotState.end, adults: s.adults, kids: s.kids, url: flightLinks(pseudo, from, ap && ap.code)[0].u });
+  const tripHere = existing && Object.values(db.trips).find(t => t.placeId === existing.id && t.status !== 'done');
+  thingsToDo($('#spotTodo'), o, tripHere); goodToKnow($('#spotGtk'), o);
   $('#spPlan').onclick = () => {
     const p = existing || make('wish');
     if (!p.airport && ap) { p.airport = ap.code; put('places', p.id, p); }
@@ -762,6 +778,8 @@ function openSettings() {
       <p class="note" style="margin:6px 0 0">Photos stored in the cloud aren’t inside the backup file.</p></div>
     <div class="box"><h3>Sync</h3><p class="note" style="margin:0 0 8px">${{ cloud: 'Signed in. Everything syncs through your Vercel storage.', local: 'Saving on this device only: cloud storage isn’t set up yet.', offline: 'Offline right now. Changes will sync later.', locked: 'Signed out.' }[store.mode] || ''}${queue.length ? ` ${queue.length} change(s) waiting.` : ''}</p>
       ${store.mode === 'cloud' ? '<button class="btn sm ghost" id="sOut">Sign out on this device</button>' : ''}</div>
+    <div class="box"><h3>Automatic fare snapshots</h3><p class="note" style="margin:0" id="tpState">Checking…</p>
+      <p class="note" style="margin:6px 0 0">Optional and free: sign up at travelpayouts.com, join the Aviasales program, copy your API token, and add it in Vercel as <b>TRAVELPAYOUTS_TOKEN</b>, then redeploy. GottaGo then shows the cheapest fares travelers found in the last few days and checks your watch list every morning.</p></div>
     <p class="note">GottaGo uses only free services: OpenStreetMap/CARTO maps, Open-Meteo weather and place search, Wikipedia and Wikivoyage. Prices come from the deal sites you open; estimates are rough guides.</p>
   </div>`);
   const save = () => { db.meta.settings = Object.assign(settings(), db.meta.settings || {}); put('meta', 'settings', db.meta.settings); };
@@ -780,6 +798,7 @@ function openSettings() {
       toast('Backup restored'); closeSheet(true);
     } catch (err) { toast('That isn’t a GottaGo backup file.'); }
   };
+  fetchFares('MCO', 'LIS').then(() => { const el = $('#tpState'); if (el) el.textContent = faresOn ? 'On: recent fares appear in place panels and your watch list updates daily.' : 'Off: prices come from the sites you open, and you can log what you see.'; });
   if ($('#sOut')) $('#sOut').onclick = () => { if (!confirm('Sign out on this device?')) return; LS.del('pass'); LS.del('db'); LS.del('queue'); location.reload(); };
 }
 

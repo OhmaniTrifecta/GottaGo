@@ -1,4 +1,4 @@
-// GET  /api/data  (header x-pass)          -> { places, trips, meta }
+// GET  /api/data  (header x-pass)          -> { places, trips, meta, watch }
 // POST /api/data  { pass, ops:[{c,id,data|null}] }
 const { storage, passOk, reqPass, readBody, configured, COLS } = require('./_store');
 

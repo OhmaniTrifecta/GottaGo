@@ -14,6 +14,9 @@ Places I've been, places I want to go, and the trips in between. A single-page, 
   - **Budget:** planned vs. spent by category, with a spending log.
   - **Videos & tips:** paste YouTube, TikTok or Instagram links with notes.
 - **Sorting:** by price, cost per day, travel time, and best time to travel (season, crowds, storm months, plus real weather from Open-Meteo).
+- **Saved:** favorites and a price watch list. Every price is stamped with the date and time it was seen; drops and prices under your target are flagged.
+- **What to do there:** nearby landmarks with photos (Wikipedia), sights with ticket prices and hours (Wikivoyage), and ticket links (GetYourGuide, Viator).
+- **Good to know:** weather now, local time, currency and exchange rate, language, driving side, calling code, and US passport advisories.
 - **Discover:** recommendations from your ratings and wishlist, and what's in season soon.
 
 No live price feeds and no paid services: maps are OpenStreetMap/CARTO; place search and weather are Open-Meteo; descriptions come from Wikipedia and Wikivoyage. Costs shown before you save deals or a budget are rough estimates.
@@ -36,6 +39,14 @@ Like Shelfie, GottaGo saves to **Vercel Blob**. Unlike Shelfie, *reading* also n
 3. Redeploy, open the site, and sign in with that passcode.
 
 Until both are set, the app still works but saves only on the device you're using (a banner says so).
+
+## Automatic fare snapshots (optional, free)
+
+1. Sign up at travelpayouts.com and join the Aviasales program.
+2. Copy your API token (Profile → API token).
+3. In Vercel: **Settings → Environment Variables**, add `TRAVELPAYOUTS_TOKEN`, then redeploy.
+
+GottaGo then shows the cheapest fares travelers found in the last few days (cached by Aviasales, per person) and adds a snapshot to every watched flight each morning (`/api/refresh-watch`, Vercel Cron). Optionally add `CRON_SECRET` so only Vercel can run that check.
 
 ## Install on your phone
 

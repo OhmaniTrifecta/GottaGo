@@ -204,7 +204,7 @@ function dealsBox(t, key, sites, label) {
   const best = cheapest(list);
   return `<div class="box" data-deals="${key}"><h3>Saved ${label} deals</h3>
     ${list.length ? list.map(x => `<div class="item"><div class="grow"><div class="t">${esc(x.what || x.site)} ${x === best ? '<span class="tag good">Cheapest</span>' : ''}</div><div class="d">${esc(x.site)}${x.note ? ' · ' + esc(x.note) : ''} · saved ${fmtDs(x.saved)}</div></div>
-      <div style="text-align:right"><div class="price">${money(x.price)}</div>${safeUrl(x.url) ? `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener" class="note">Open ↗</a>` : ''}<br><button class="btn sm ghost danger" data-ddel="${esc(x.id)}" style="margin-top:4px">Remove</button></div></div>`).join('') : '<p class="note" style="margin:0 0 8px">Found a good price? Save it here to compare.</p>'}
+      <div style="text-align:right"><div class="price">${money(x.price)}</div>${safeUrl(x.url) ? `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener" class="note">Open ↗</a>` : ''}<br><button class="btn sm ghost" data-dwatch="${esc(x.id)}" style="margin-top:4px">👁 Watch</button> <button class="btn sm ghost danger" data-ddel="${esc(x.id)}" style="margin-top:4px">Remove</button></div></div>`).join('') : '<p class="note" style="margin:0 0 8px">Found a good price? Save it here to compare.</p>'}
     <div class="grid2" style="margin-top:10px"><label class="field">Site<select data-f="dSite">${sites.map(s => `<option>${esc(s)}</option>`).join('')}</select></label><label class="field">Total price (USD)<input type="number" data-f="dPrice" min="0" step="1" placeholder="for everyone"></label></div>
     <label class="field" style="margin-top:8px">What is it<input type="text" data-f="dWhat" placeholder="${key === 'stayDeals' ? 'e.g. Hotel name, 2 queens, breakfast' : key === 'cruiseDeals' ? 'e.g. Balcony cabin, 7 nights, no gratuities' : 'e.g. Nonstop, 1 bag each'}"></label>
     <div class="grid2" style="margin-top:8px"><label class="field">Link<input type="url" data-f="dUrl" placeholder="Paste the deal page"></label><label class="field">Note<input type="text" data-f="dNote" placeholder="optional"></label></div>
@@ -220,6 +220,11 @@ function wireDeals(t, key, redraw) {
     t[key] = t[key] || []; t[key].push({ id: uid('d'), site: g('dSite').value, price: price || 0, what: g('dWhat').value.trim(), url: safeUrl(url), note: g('dNote').value.trim(), saved: todayISO() });
     saveTrip(t); redraw(); toast('Deal saved');
   };
+  box.querySelectorAll('[data-dwatch]').forEach(b => b.onclick = () => {
+    const x = t[key].find(d => d.id === b.dataset.dwatch); const kind = key === 'stayDeals' ? 'stay' : key === 'cruiseDeals' ? 'cruise' : 'flight';
+    const q = { kind: kind === 'flight' ? 'other' : kind, label: (x.what || x.site) + ' · ' + t.dest.name, toName: (x.what || x.site) + ' · ' + t.dest.name, start: t.start, end: t.end, adults: t.adults, kids: t.kids, url: x.url, from: x.site };
+    const w = findWatch(q) || addWatch(q); if (x.price > 0) pushPrice(w, +x.price, 'me', 'total'); toast('On your watch list: log new prices there to spot drops');
+  });
   box.querySelectorAll('[data-ddel]').forEach(b => b.onclick = () => { t[key] = t[key].filter(x => x.id !== b.dataset.ddel); saveTrip(t); redraw(); });
 }
 
@@ -248,12 +253,13 @@ function tabGetting(t, body) {
       ${origins.map(o => `<div class="linkgrid">${flightLinks(t, o, t.dest.airport).map(linkBtn).join('')}</div>`).join('')}
       <div class="chips" style="margin-top:10px">${[...settings().home, 'WAS'].filter(c => c !== t.from).map(c => `<button class="chip" data-alt="${c}">Try from ${c === 'WAS' ? 'all DC airports' : c}</button>`).join('')}</div>
       <p class="note" style="margin:8px 0 0">${t.adults} adult${t.adults > 1 ? 's' : ''}${(t.kids || []).length ? ' + kids aged ' + t.kids.join(' and ') : ''}. Prices show on each site; GottaGo doesn’t pay for live price feeds.</p></div>`;
-    html += dealsBox(t, 'flightDeals', FLIGHT_SITES, 'flight');
+    html += '<div id="tripFares"></div>' + dealsBox(t, 'flightDeals', FLIGHT_SITES, 'flight');
   }
   body.innerHTML = html + '</div>';
   $$('[data-alt]', body).forEach(b => b.onclick = () => { t.from = b.dataset.alt; saveTrip(t); redraw(); });
   wireDeals(t, 'flightDeals', redraw);
   wireDeals(t, 'cruiseDeals', redraw);
+  if ($('#tripFares')) fareBox($('#tripFares'), { from: t.from, to: t.dest.airport, toName: t.dest.name, start: t.start, end: t.end, adults: t.adults, kids: t.kids, url: flightLinks(t, t.from, t.dest.airport)[0].u });
 }
 
 function tabStays(t, body) {
@@ -285,7 +291,7 @@ async function wikivoyage(name) {
       const nameC = wikiClean(prm.name); if (!nameC) continue;
       const kind = kindRaw === 'see' ? 'see' : kindRaw === 'eat' || kindRaw === 'drink' ? 'eat' : kindRaw === 'do' ? 'do' : ((prm.type || '').toLowerCase().match(/see|do|eat/) || ['do'])[0];
       let desc = wikiClean(prm.content || prm.description || ''); if (desc.length > 180) desc = desc.slice(0, 177) + '…';
-      out.push({ kind, name: nameC, note: desc, url: safeUrl(prm.url || '') });
+      out.push({ kind, name: nameC, note: desc, url: safeUrl(prm.url || ''), price: wikiClean(prm.price || '').slice(0, 120), hours: wikiClean(prm.hours || '').slice(0, 120) });
       re.lastIndex = j2;
     }
     return (wvMem[title] = { title: j.parse.title, items: out });
@@ -310,6 +316,7 @@ function tabTodo(t, body) {
     <div class="box"><h3>Your plan</h3>${items.filter(show).length ? items.filter(show).map(i => `<div class="item"><input type="checkbox" data-done="${esc(i.id)}"${i.done ? ' checked' : ''} aria-label="Done"><span class="kind ${i.kind}">${i.kind}</span><div class="grow"><div class="t" style="${i.done ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(i.name)}</div>${i.where || i.note ? `<div class="d">${i.where ? esc(i.where) + (i.note ? ' · ' : '') : ''}${esc(i.note || '')}</div>` : ''}</div>${safeUrl(i.url) ? `<a class="note" href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener">↗</a>` : ''}<button class="btn sm ghost danger" data-idel="${esc(i.id)}" aria-label="Remove">×</button></div>`).join('') : '<p class="note" style="margin:0">Tap suggestions below to add them, or add your own.</p>'}
       <div class="row" style="margin-top:10px"><select id="iK" style="width:auto"><option value="see">See</option><option value="do">Do</option><option value="eat">Eat</option></select><input type="text" id="iN" placeholder="Add your own" style="flex:1"><button class="btn sm teal" id="iAdd">Add</button></div></div>
     ${sugg.filter(show).length ? `<div class="box"><h3>Suggestions</h3>${sugg.filter(show).map((s, i) => `<div class="item"><span class="kind ${s.kind}">${s.kind}</span><div class="grow"><div class="t">${esc(s.name)}</div>${s.where ? `<div class="d">${esc(s.where)}</div>` : ''}</div><button class="btn sm" data-sadd="${i}">+ Add</button></div>`).join('')}</div>` : ''}
+    <div id="tripTodoLm"></div>
     <div class="box"><h3>More from Wikivoyage</h3><div class="chips">${places.map((p, i) => `<button class="chip" data-wv="${i}">Load ideas for ${esc(wvTitle(p.name))}</button>`).join('')}</div><div id="wvOut"></div></div>
   </div>`;
   const filtered = sugg.filter(show);
@@ -317,6 +324,7 @@ function tabTodo(t, body) {
   $$('[data-done]', body).forEach(b => b.onchange = () => { const i = t.items.find(x => x.id === b.dataset.done); i.done = b.checked; saveTrip(t); redraw(); });
   $$('[data-idel]', body).forEach(b => b.onclick = () => { t.items = t.items.filter(x => x.id !== b.dataset.idel); saveTrip(t); redraw(); });
   $$('[data-sadd]', body).forEach(b => b.onclick = () => { const s = filtered[+b.dataset.sadd]; t.items = t.items || []; t.items.push({ id: uid('i'), kind: s.kind, name: s.name, where: s.where, note: s.note || '', done: false }); saveTrip(t); redraw(); });
+  if (t.dest.lat != null) thingsToDo($('#tripTodoLm'), t.dest, t);
   const addOwn = () => { const n = $('#iN').value.trim(); if (!n) return; t.items = t.items || []; t.items.push({ id: uid('i'), kind: $('#iK').value, name: n, done: false }); saveTrip(t); redraw(); };
   $('#iAdd').onclick = addOwn; $('#iN').onkeydown = e => { if (e.key === 'Enter') addOwn(); };
   $$('[data-wv]', body).forEach(b => b.onclick = async () => {

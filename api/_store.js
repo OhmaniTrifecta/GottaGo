@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const COLS = ['places', 'trips', 'meta'];
+const COLS = ['places', 'trips', 'meta', 'watch'];
 const BLOB = !!process.env.BLOB_READ_WRITE_TOKEN;
 const LOCAL = process.env.LOCAL_STORE || '';
 const configured = () => (BLOB || !!LOCAL) && !!process.env.ADMIN_PASSCODE;

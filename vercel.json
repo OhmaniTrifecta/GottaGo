@@ -1,3 +1,4 @@
 {
-  "functions": { "api/photo.js": { "maxDuration": 30 } }
+  "functions": { "api/photo.js": { "maxDuration": 30 }, "api/refresh-watch.js": { "maxDuration": 60 } },
+  "crons": [{ "path": "/api/refresh-watch", "schedule": "23 11 * * *" }]
 }
