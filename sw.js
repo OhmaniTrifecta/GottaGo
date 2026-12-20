@@ -1,7 +1,7 @@
 // GottaGo service worker: lets the app open with a weak or missing connection.
 // Pages and scripts: network first, saved copy if slow or offline. Your data lives in the page (localStorage), not here.
-const CACHE = 'gottago-v1';
-const SHELL = ['/', '/app.js?v=1', '/trip.js?v=1', '/starter.js?v=1', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.png', '/icon.svg'];
+const CACHE = 'gottago-v2';
+const SHELL = ['/', '/app.js?v=2', '/trip.js?v=2', '/starter.js?v=2', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.png', '/icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}));
@@ -24,7 +24,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(timeout(3500, net).catch(() => caches.match(key).then(hit => hit || net)));
     return;
   }
-  const libs = /(^|\.)(fonts\.(googleapis|gstatic)\.com|cdnjs\.cloudflare\.com)$/.test(url.hostname);
+  const libs = /(^|\.)(fonts\.(googleapis|gstatic)\.com|cdnjs\.cloudflare\.com|unpkg\.com)$/.test(url.hostname);
   if (!same && !libs) return;
   e.respondWith(caches.match(req).then(hit => {
     const net = fetch(req).then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); } return res; }).catch(() => hit);

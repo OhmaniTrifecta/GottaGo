@@ -283,6 +283,7 @@ function curView() { const h = location.hash.slice(1); return VIEWS.some(v => v.
 function route() {
   const v = curView();
   $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.body.classList.toggle('mapmode', v === 'map'); if (v === 'map') scrollTo(0, 0);
   $$('nav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   if (v === 'trips') renderTrips();
   if (v === 'places') renderPlaces();
@@ -480,7 +481,7 @@ function openPlace(id) {
   $$('#tags [data-t]').forEach(b => b.onclick = () => { const t = b.dataset.t; p.tags = p.tags || []; p.tags = p.tags.includes(t) ? p.tags.filter(x => x !== t) : [...p.tags, t]; b.classList.toggle('on'); save(); });
   $('#apc').onchange = e => { p.airport = e.target.value.trim().toUpperCase().slice(0, 4); save(); };
   $('#plPlan').onclick = () => { closeSheet(true); newTrip(id); };
-  $('#plMap').onclick = () => { mapFocus = { lat: p.lat, lon: p.lon }; closeSheet(true); };
+  $('#plMap').onclick = () => { mapFocus = { lat: p.lat, lon: p.lon, spot: { name: p.name, country: p.country, lat: p.lat, lon: p.lon, starterId: p.starterId, placeId: p.id } }; closeSheet(true); };
   $('#plDel').onclick = () => { if (!confirm(`Delete ${p.name}? Its photos and notes go too. Trips stay.`)) return; (p.photos || []).forEach(ph => { if (!ph.local && store.mode === 'cloud') fetch('/api/photo?id=' + encodeURIComponent(ph.id), { method: 'DELETE', headers: { 'x-pass': store.pass } }).catch(() => {}); }); put('places', id, null); closeSheet(true); };
   $$('[data-trip]').forEach(b => b.onclick = () => openTrip(b.dataset.trip));
   wikiBlurb(p.name, p.country).then(w => { const el = $('#wiki'); if (el && w) el.innerHTML = `<div class="hero">${w.img ? `<img src="${esc(w.img)}" alt="">` : ''}</div><p style="margin:0">${esc(w.text)} <a href="${esc(w.url)}" target="_blank" rel="noopener">Wikipedia</a></p>`; });
@@ -499,31 +500,189 @@ async function wikiBlurb(name, country) {
   } catch (e) { return (wikiMem[title] = null); }
 }
 
-/* ---------- Map ---------- */
-let map, mapLayer, mapFocus = null, mapShow = LS.get('mapshow', { visited: true, wish: true, trips: true, ports: false, home: true });
+/* ---------- Map: a free globe (MapLibre + OpenFreeMap, no key) ---------- */
+const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const HOME_CITY = { MCO: 'Orlando', IAD: 'Washington Dulles Airport', DCA: 'Reagan National Airport', BWI: 'BWI Airport', WAS: 'Washington, DC' };
+let map, mapReady = false, mapFocus = null, spotMarker = null, spinning = true, spot = null;
+let mapShow = LS.get('mapshow', { visited: true, wish: true, trips: true, ports: false, home: true });
+const spotState = { from: null, start: '', end: '' };
+
+function mapFeatures() {
+  const f = []; const add = (kind, id, name, lat, lon, color, r, op = .9) => { if (lat == null || lon == null) return; f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [+lon, +lat] }, properties: { kind, id, name, color, r, op } }); };
+  const places = Object.values(db.places);
+  if (mapShow.ports) STARTER.filter(d => d.port).forEach(d => add('s', d.id, d.n, d.lat, d.lon, '#7c8cff', 5, .85));
+  if (mapShow.home) HOME_AP.filter(a => settings().home.includes(a.code)).forEach(a => add('h', a.code, a.code + ' · ' + a.name, a.lat, a.lon, '#c9cfd8', 5, 1));
+  if (mapShow.wish) places.filter(p => p.status === 'wish').forEach(p => add('p', p.id, p.name, p.lat, p.lon, '#e5643f', 7, .75));
+  if (mapShow.visited) places.filter(p => p.status === 'visited').forEach(p => add('p', p.id, p.name, p.lat, p.lon, '#2fb29e', 7, .95));
+  if (mapShow.trips) Object.values(db.trips).filter(t => t.status !== 'done').forEach(t => add('t', t.id, t.title, t.dest && t.dest.lat, t.dest && t.dest.lon, '#e9b44c', 9, .9));
+  return { type: 'FeatureCollection', features: f };
+}
+function updateMapData() { if (map && mapReady && map.getSource('gg')) map.getSource('gg').setData(mapFeatures()); }
+function stopSpin() { spinning = false; const h = $('#mapHint'); if (h) h.hidden = true; }
+function spin() { if (!map || !spinning || map.getZoom() > 3) return; const c = map.getCenter(); c.lng -= 6; map.easeTo({ center: c, duration: 1600, easing: n => n }); }
+
 function renderMap() {
   $('#mapChips').innerHTML = [['visited', 'Been'], ['wish', 'Wishlist'], ['trips', 'Trips'], ['ports', 'Cruise ports'], ['home', 'Home airports']].map(([k, l]) => `<button class="chip${mapShow[k] ? ' on' : ''}" data-m="${k}">${l}</button>`).join('');
-  $$('#mapChips [data-m]').forEach(b => b.onclick = () => { mapShow[b.dataset.m] = !mapShow[b.dataset.m]; LS.set('mapshow', mapShow); renderMap(); });
-  if (!window.L) { $('#map').innerHTML = '<div class="empty">The map needs a connection to load.</div>'; return; }
+  $$('#mapChips [data-m]').forEach(b => b.onclick = () => { mapShow[b.dataset.m] = !mapShow[b.dataset.m]; LS.set('mapshow', mapShow); b.classList.toggle('on'); updateMapData(); });
+  wireMapSearch();
+  if (!window.maplibregl) { $('#map').innerHTML = '<div class="empty" style="margin:120px 20px">The globe needs a connection to load.</div>'; return; }
   if (!map) {
-    map = L.map('map', { worldCopyJump: true, zoomControl: true }).setView([30, -40], 3);
-    const dark = !document.body.classList.contains('light');
-    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`, { maxZoom: 18, subdomains: 'abcd', attribution: '&copy; OpenStreetMap contributors &copy; CARTO' }).addTo(map);
-    mapLayer = L.layerGroup().addTo(map);
-    map.on('popupopen', e => { const el = e.popup.getElement(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const [k, id] = b.dataset.open.split('|'); if (k === 'p') openPlace(id); else if (k === 't') openTrip(id); else if (k === 's') { const pl = ensurePlace({ starterId: id }, 'wish'); openPlace(pl.id); } }); });
+    map = new maplibregl.Map({ container: 'map', style: MAP_STYLE, center: [-55, 28], zoom: innerWidth < 760 ? 0.9 : 1.6, attributionControl: { compact: true }, maxPitch: 60 });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    map.on('style.load', () => {
+      try { map.setProjection({ type: 'globe' }); } catch (e) {}
+      try { map.setSky({ 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] }); } catch (e) {}
+      map.addSource('gg', { type: 'geojson', data: mapFeatures() });
+      map.addLayer({ id: 'gg-pts', type: 'circle', source: 'gg', paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['get', 'r'], 'circle-opacity': ['get', 'op'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } });
+      mapReady = true;
+      if (mapFocus) { const f = mapFocus; mapFocus = null; stopSpin(); map.jumpTo({ center: [f.lon, f.lat], zoom: 5 }); if (f.spot) showSpot(f.spot); }
+      else spin();
+    });
+    map.on('moveend', spin);
+    ['mousedown', 'touchstart', 'wheel', 'dragstart'].forEach(ev => map.on(ev, stopSpin));
+    map.on('mouseenter', 'gg-pts', () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', 'gg-pts', () => { map.getCanvas().style.cursor = ''; });
+    map.on('click', onMapClick);
+  } else {
+    setTimeout(() => map.resize(), 50);
+    updateMapData();
+    if (mapFocus && mapReady) { const f = mapFocus; mapFocus = null; stopSpin(); map.flyTo({ center: [f.lon, f.lat], zoom: 5 }); if (f.spot) showSpot(f.spot); }
   }
-  setTimeout(() => map.invalidateSize(), 60);
-  mapLayer.clearLayers();
-  const pts = [];
-  const add = (lat, lon, color, r, html, fill = .9) => { if (lat == null) return; const m = L.circleMarker([lat, lon], { radius: r, color, weight: 2, fillColor: color, fillOpacity: fill }).bindPopup(html); mapLayer.addLayer(m); pts.push([lat, lon]); };
-  const places = Object.values(db.places);
-  if (mapShow.visited) places.filter(p => p.status === 'visited').forEach(p => add(p.lat, p.lon, '#2fb29e', 8, `<b>${esc(p.name)}</b><br>${p.rating ? '<span class="stars">' + stars(p.rating) + '</span><br>' : ''}<button class="btn sm" data-open="p|${esc(p.id)}" style="margin-top:6px">Open</button>`));
-  if (mapShow.wish) places.filter(p => p.status === 'wish').forEach(p => add(p.lat, p.lon, '#e5643f', 8, `<b>${esc(p.name)}</b><br><span class="note">Wishlist</span><br><button class="btn sm" data-open="p|${esc(p.id)}" style="margin-top:6px">Open</button>`, .35));
-  if (mapShow.trips) Object.values(db.trips).forEach(t => add(t.dest && t.dest.lat, t.dest && t.dest.lon, '#e9b44c', 10, `<b>${esc(t.title)}</b><br><span class="note">${t.start ? fmtD(t.start) : 'No dates yet'}</span><br><button class="btn sm" data-open="t|${esc(t.id)}" style="margin-top:6px">Open trip</button>`, .6));
-  if (mapShow.ports) STARTER.filter(d => d.port).forEach(d => add(d.lat, d.lon, '#7c8cff', 6, `<b>🚢 ${esc(d.n)}</b><br><span class="note">${d.port === 'home' ? 'Home port' : 'Port of call'}${d.lines ? ' · ' + d.lines.join(', ') : ''}</span><br><button class="btn sm" data-open="s|${d.id}" style="margin-top:6px">Open</button>`, .7));
-  if (mapShow.home) HOME_AP.filter(a => settings().home.includes(a.code)).forEach(a => add(a.lat, a.lon, '#c9cfd8', 5, `<b>${a.code}</b><br>${esc(a.name)}`, 1));
-  if (mapFocus) { map.setView([mapFocus.lat, mapFocus.lon], 7); mapFocus = null; }
-  else if (!map._fitted && pts.length > 1) { map.fitBounds(pts, { padding: [30, 30], maxZoom: 6 }); map._fitted = true; }
+}
+
+function onMapClick(e) {
+  stopSpin();
+  const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
+  const hit = map.getLayer('gg-pts') ? map.queryRenderedFeatures(box, { layers: ['gg-pts'] })[0] : null;
+  if (hit) {
+    const { kind, id } = hit.properties;
+    if (kind === 't') return openTrip(id);
+    if (kind === 'p' && db.places[id]) { const p = db.places[id]; return showSpot({ name: p.name, country: p.country, lat: p.lat, lon: p.lon, starterId: p.starterId, placeId: p.id }); }
+    if (kind === 's') { const d = SBYID[id]; return showSpot({ name: d.n, country: d.c, lat: d.lat, lon: d.lon, starterId: d.id }); }
+    if (kind === 'h') { const a = HOME_AP.find(x => x.code === id); return showSpot({ name: a.name + ' (' + a.code + ')', country: 'Home airport', lat: a.lat, lon: a.lon, home: true }); }
+  }
+  const { lng, lat } = e.lngLat;
+  const near = STARTER.find(d => km(d, { lat, lon: lng }) < 30);
+  if (near && map.getZoom() > 4) return showSpot({ name: near.n, country: near.c, lat: near.lat, lon: near.lon, starterId: near.id });
+  const label = labelAt(e.point);
+  showSpot({ name: label || 'Finding this spot…', country: '', lat, lon: lng, pending: true });
+  reverseGeocode(lat, lng).then(r => {
+    if (!spot || spot.lat !== lat) return;
+    const name = r && (r.city || r.locality) || label || (r && r.countryName) || 'This spot';
+    const country = r ? [r.principalSubdivision && r.principalSubdivision !== name ? r.principalSubdivision : '', r.countryName].filter(Boolean).join(', ') : '';
+    showSpot({ name, country, lat, lon: lng, ocean: !r || !r.countryName });
+  });
+}
+function labelAt(pt) {
+  try {
+    const fs = map.queryRenderedFeatures([[pt.x - 30, pt.y - 30], [pt.x + 30, pt.y + 30]]).filter(f => f.layer.type === 'symbol' && f.properties && (f.properties['name:en'] || f.properties.name_en || f.properties.name) && /place|city|town|village|country|label/.test(f.layer.id));
+    const rank = f => ({ city: 0, town: 1, village: 2, state: 3, country: 4 }[f.properties.class] ?? 5);
+    fs.sort((a, b) => rank(a) - rank(b));
+    const p = fs[0] && fs[0].properties; return p ? (p['name:en'] || p.name_en || p.name) : '';
+  } catch (e) { return ''; }
+}
+async function reverseGeocode(lat, lon) {
+  try {
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`);
+    if (!r.ok) return null; return await r.json();
+  } catch (e) { return null; }
+}
+function nearestAirport(o) {
+  let best = null;
+  for (const d of STARTER) if (d.a) { const k = km(d, o); if (k != null && k < 220 && (!best || k < best.k)) best = { code: d.a, k, name: d.n }; }
+  for (const a of HOME_AP) { const k = km(a, o); if (k < 120 && (!best || k < best.k)) best = { code: a.code, k, name: a.name }; }
+  return best;
+}
+function showSpot(o) {
+  spot = o; const card = $('#mapCard'); stopSpin();
+  if (map) {
+    if (spotMarker) spotMarker.remove();
+    const el = document.createElement('div'); el.className = 'pin';
+    spotMarker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([o.lon, o.lat]).addTo(map);
+  }
+  const s = settings();
+  const existing = o.placeId ? db.places[o.placeId] : Object.values(db.places).find(p => (o.starterId && p.starterId === o.starterId) || (p.lat != null && km(p, o) < 8));
+  const ap = o.starterId && SBYID[o.starterId].a ? { code: SBYID[o.starterId].a, k: 0 } : nearestAirport(o);
+  const homes = HOME_AP.filter(a => s.home.includes(a.code)).map(a => ({ a, k: km(a, o) })).sort((x, y) => x.k - y.k);
+  const from = spotState.from || (homes[0] && homes[0].a.code) || s.from;
+  const k = km(homePoint(from), o) || 0; const miles = Math.round(k * 0.621);
+  const close = k < 900;
+  const hrs = travelHours(o, close ? 'drive' : 'fly', from);
+  const e = estimate({ ...o }, { from, type: close ? 'drive' : 'fly', days: spotState.start && spotState.end ? daysBetween(spotState.start, spotState.end) + 1 : 7 });
+  const pseudo = { adults: s.adults, kids: s.kids, start: spotState.start, end: spotState.end, type: 'fly', dest: { name: o.name, country: o.country } };
+  const port = STARTER.filter(d => d.port).map(d => ({ d, k: km(d, o) })).filter(x => x.k < 60).sort((a, b) => a.k - b.k)[0];
+  const where = o.name + (o.country ? ', ' + o.country : '');
+  const r2r = `https://www.rome2rio.com/map/${enc(HOME_CITY[from] || homePoint(from).name)}/${enc(where)}`;
+  const pending = o.pending;
+  card.hidden = false;
+  card.innerHTML = `<button class="iconbtn x" id="spotX" aria-label="Close">✕</button>
+    <div class="eyebrow">${existing ? (existing.status === 'visited' ? '✓ You’ve been here' : '⭐ On your wishlist') : port ? '🚢 ' + (port.d.port === 'home' ? 'Cruise home port' : 'Cruise stop') : 'Explore'}</div>
+    <h2>${esc(o.name)}</h2><div class="note">${esc(o.country || (pending ? '' : o.ocean ? 'Open water' : ''))}</div>
+    ${o.home ? '<p>This is one of your home airports.</p>' : pending ? '<p class="note">Looking up this spot…</p>' : `<div class="stack" style="margin-top:12px">
+    <div id="spotWiki"></div>
+    <div class="kpis"><div class="kpi"><b>${hrs != null ? hrs + ' h' : '—'}</b><span>${close ? 'drive' : 'flight'} from ${esc(from)} (est.)</span></div><div class="kpi"><b>${miles.toLocaleString()} mi</b><span>as the crow flies</span></div><div class="kpi"><b>${money(e.total)}</b><span>rough trip for ${s.adults + s.kids.length}, ${e.days} days</span></div></div>
+    <div class="box"><h3>How to get there</h3>
+      <div class="chips" style="margin-bottom:8px">${[...s.home, 'WAS'].map(c => `<button class="chip${c === from ? ' on' : ''}" data-sf="${c}">${c === 'WAS' ? 'All DC' : c}</button>`).join('')}</div>
+      <div class="grid2" style="margin-bottom:8px"><label class="field">Leave<input type="date" id="spS" value="${esc(spotState.start)}"></label><label class="field">Return<input type="date" id="spE" value="${esc(spotState.end)}"></label></div>
+      <div class="linkgrid">${flightLinks(pseudo, from, ap && ap.code).map(linkBtn).join('')}${linkBtn({ n: 'Rome2Rio', u: r2r, s: 'Every way there + prices' })}${k < 1600 ? linkBtn({ n: 'Drive', u: `https://www.google.com/maps/dir/?api=1&origin=${enc(HOME_CITY[from] || homePoint(from).name)}&destination=${enc(where)}&travelmode=driving`, s: 'Google Maps' }) : ''}</div>
+      <p class="note" style="margin:8px 0 0">${ap ? `Flying into ${esc(ap.code)}${ap.k > 20 ? ` (${Math.round(ap.k * .621)} mi away)` : ''}. ` : 'No big airport on file here, so Google Flights searches by name. '}Live fares show when each site opens${spotState.start ? '' : '; add dates for exact prices'}.</p></div>
+    <div class="box"><h3>Places to stay</h3><div class="linkgrid">${stayLinks({ ...pseudo, type: 'fly' }, where).slice(0, 4).map(linkBtn).join('')}</div></div>
+    ${port ? `<div class="box"><h3>Cruises</h3><p style="margin:0">${esc(port.d.n)} is a ${port.d.port === 'home' ? 'cruise home port' : 'cruise stop'}${port.d.lines ? ' for ' + port.d.lines.map(l => (LINES.find(x => x.k === l) || { n: l }).n).join(', ') : ''}.</p></div>` : ''}
+    <div class="box"><h3>Best time to go</h3><div id="spotStrip">${monthStrip(o, true)}</div></div>
+    <div class="row">${existing ? `<button class="btn ghost" id="spOpen">Open ${esc(existing.name)}</button>` : `<button class="btn" id="spWish">⭐ Wishlist</button><button class="btn" id="spBeen">✓ Been there</button>`}<button class="btn teal" id="spPlan">Plan a trip</button></div>
+    </div>`}`;
+  $('#spotX').onclick = closeSpot;
+  if (o.home || pending) return;
+  card.scrollTop = 0;
+  loadClimate(o, () => { const el = $('#spotStrip'); if (el && spot === o) el.innerHTML = monthStrip(o, true); });
+  wikiBlurb(o.name, o.country).then(w => { const el = $('#spotWiki'); if (el && w && spot === o) el.innerHTML = `${w.img ? `<div class="hero"><img src="${esc(w.img)}" alt=""></div>` : ''}<p style="margin:0;font-size:14px">${esc(w.text)} <a href="${esc(w.url)}" target="_blank" rel="noopener">Wikipedia</a></p>`; });
+  $$('[data-sf]', card).forEach(b => b.onclick = () => { spotState.from = b.dataset.sf; showSpot(o); });
+  $('#spS').onchange = ev => { spotState.start = ev.target.value; if (spotState.end && spotState.end < spotState.start) spotState.end = ''; showSpot(o); };
+  $('#spE').onchange = ev => { spotState.end = ev.target.value; showSpot(o); };
+  const make = st => o.starterId ? ensurePlace({ starterId: o.starterId }, st) : ensurePlace({ name: o.name, country: o.country, lat: o.lat, lon: o.lon }, st);
+  if ($('#spWish')) $('#spWish').onclick = () => { make('wish'); updateMapData(); showSpot(o); };
+  if ($('#spBeen')) $('#spBeen').onclick = () => { const p = make('visited'); updateMapData(); openPlace(p.id); };
+  if ($('#spOpen')) $('#spOpen').onclick = () => openPlace(existing.id);
+  $('#spPlan').onclick = () => {
+    const p = existing || make('wish');
+    if (!p.airport && ap) { p.airport = ap.code; put('places', p.id, p); }
+    newTrip(p.id);
+    const t = Object.values(db.trips).sort((a, b) => b.created - a.created)[0];
+    if (t && t.placeId === p.id) { if (spotState.start) t.start = spotState.start; if (spotState.end) t.end = spotState.end; if (spotState.from) t.from = spotState.from; saveTrip(t); openTrip(t.id, 'overview'); }
+  };
+}
+function closeSpot() { $('#mapCard').hidden = true; spot = null; if (spotMarker) { spotMarker.remove(); spotMarker = null; } }
+
+let msT;
+function wireMapSearch() {
+  const q = $('#mapQ'), res = $('#mapRes'); if (q.dataset.wired) return; q.dataset.wired = '1';
+  let rows = [];
+  const draw = () => { res.hidden = !rows.length; res.innerHTML = rows.map((r, i) => `<button data-i="${i}"><b>${esc(r.name)}</b><br><small>${esc(r.sub)}</small></button>`).join(''); };
+  const go = r => {
+    res.hidden = true; q.value = r.name; q.blur(); stopSpin();
+    if (map && mapReady) map.flyTo({ center: [r.o.lon, r.o.lat], zoom: r.o.starterId && SBYID[r.o.starterId].port === 'call' ? 8 : 6, duration: 2200 });
+    else mapFocus = { lat: r.o.lat, lon: r.o.lon };
+    showSpot(r.o);
+  };
+  res.onclick = e => { const b = e.target.closest('[data-i]'); if (b) go(rows[+b.dataset.i]); };
+  q.onkeydown = e => { if (e.key === 'Enter' && rows[0]) { e.preventDefault(); go(rows[0]); } if (e.key === 'Escape') { res.hidden = true; } };
+  q.oninput = () => {
+    const t = q.value.trim(); const tl = t.toLowerCase();
+    const mine = Object.values(db.places).filter(p => tl && p.name.toLowerCase().includes(tl)).slice(0, 4).map(p => ({ name: p.name, sub: (p.status === 'visited' ? '✓ Been there · ' : '⭐ Wishlist · ') + p.country, o: { name: p.name, country: p.country, lat: p.lat, lon: p.lon, starterId: p.starterId, placeId: p.id } }));
+    const st = starterMatches(t).filter(d => !mine.some(m => m.o.starterId === d.id)).map(d => ({ name: d.n, sub: d.c + (d.port ? ' · 🚢 cruise port' : ''), o: { name: d.n, country: d.c, lat: d.lat, lon: d.lon, starterId: d.id } }));
+    rows = [...mine, ...st].slice(0, 8); draw();
+    clearTimeout(msT); if (t.length < 2) return;
+    msT = setTimeout(async () => {
+      try {
+        const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&name=' + encodeURIComponent(t)); const j = await r.json();
+        if (q.value.trim() !== t) return;
+        for (const g of j.results || []) { const o = { name: g.name, country: [g.admin1, g.country].filter(Boolean).join(', '), lat: g.latitude, lon: g.longitude }; if (rows.some(x => km(x.o, o) < 25)) continue; rows.push({ name: g.name, sub: o.country, o }); }
+        rows = rows.slice(0, 10); draw();
+      } catch (e) {}
+    }, 300);
+  };
+  q.onfocus = () => { stopSpin(); if (rows.length) res.hidden = false; };
+  document.addEventListener('click', e => { if (!e.target.closest('.mapsearch')) res.hidden = true; });
 }
 
 /* ---------- Discover: recommendations ---------- */
@@ -611,7 +770,7 @@ function openSettings() {
   $('#sK').onchange = e => { ms().kids = e.target.value.split(/[,\s]+/).map(x => parseInt(x, 10)).filter(x => x >= 0 && x < 18); e.target.value = ms().kids.join(', '); save(); };
   $$('#sHome [data-h]').forEach(b => b.onclick = () => { const st = ms(); st.home = st.home || DEFAULT_SETTINGS.home.slice(); const c = b.dataset.h; st.home = st.home.includes(c) ? st.home.filter(x => x !== c) : [...st.home, c]; if (!st.home.length) st.home = [c]; b.classList.toggle('on', st.home.includes(c)); save(); });
   $('#sFrom').onchange = e => { ms().from = e.target.value; save(); };
-  $$('[data-th]').forEach(b => b.onclick = () => { ms().theme = b.dataset.th; save(); applyTheme(); $$('[data-th]').forEach(x => x.classList.toggle('on', x === b)); if (map) { map.remove(); map = null; } });
+  $$('[data-th]').forEach(b => b.onclick = () => { ms().theme = b.dataset.th; save(); applyTheme(); $$('[data-th]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#sExp').onclick = () => { const blob = new Blob([JSON.stringify({ app: 'GottaGo', v: 1, at: new Date().toISOString(), places: db.places, trips: db.trips, meta: db.meta }, null, 1)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'GottaGo backup ' + todayISO() + '.json'; a.click(); };
   $('#sImp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;

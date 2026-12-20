@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css">
 <style>
 /*
 VOICE: a well-travelled friend's notebook — calm, sure, quick with one hand.
@@ -108,11 +108,31 @@ textarea{min-height:80px;resize:vertical}
 .empty h3{color:var(--ink);margin-bottom:6px}
 .section{margin:26px 0 10px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .section h2{font-size:22px}
-#map{height:calc(100vh - 210px);min-height:380px;border-radius:18px;border:1px solid var(--line);z-index:1}
-.leaflet-container{background:var(--bg2);font:inherit}
-.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink)}
-.leaflet-popup-content{margin:12px 14px}
-.leaflet-popup-content b{font-family:Fraunces,serif;font-size:16px}
+.mapwrap{position:relative;height:calc(100vh - 150px);height:calc(100dvh - 150px);min-height:380px;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#05070b}
+#map{position:absolute;inset:0}
+body.mapmode main{padding-top:14px;padding-bottom:10px}
+body.mapmode .legend{margin-top:6px}
+.maplibregl-ctrl-attrib{font-size:10px}
+.mapsearch{position:absolute;top:12px;left:12px;right:12px;max-width:520px;z-index:5;display:flex;align-items:center}
+.mapsearch>svg{position:absolute;left:14px;z-index:1;color:var(--mute);pointer-events:none}
+.mapsearch input{padding-left:44px;border-radius:14px;background:color-mix(in srgb,var(--panel) 94%,transparent);box-shadow:var(--shadow);backdrop-filter:blur(8px)}
+.mapres{position:absolute;top:52px;left:0;right:0;background:var(--panel);border:1px solid var(--line2);border-radius:14px;box-shadow:var(--shadow);max-height:50vh;overflow:auto;padding:6px}
+.mapres button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;border-radius:10px}
+.mapres button:hover,.mapres button:focus{background:var(--panel2)}
+.mapres small{color:var(--mute)}
+.mapchips{position:absolute;top:66px;left:12px;right:12px;z-index:4}
+.mapchips .chip{min-height:32px;padding:4px 11px;font-size:12.5px;background:color-mix(in srgb,var(--panel) 90%,transparent);backdrop-filter:blur(8px)}
+.mapchips .chip.on{background:var(--ink);color:var(--bg)}
+.maphint{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;font-size:13px;font-weight:600;padding:7px 14px;border-radius:999px;z-index:3;pointer-events:none;white-space:nowrap}
+.mapcard{position:absolute;z-index:6;right:12px;top:12px;bottom:12px;width:min(400px,calc(100% - 24px));background:var(--bg);border:1px solid var(--line2);border-radius:18px;box-shadow:var(--shadow);overflow:auto;padding:16px;animation:fade .2s}
+.mapcard .x{position:sticky;top:0;float:right;margin:-4px -4px 0 8px}
+.mapcard h2{font-size:24px}
+.mapcard .stack{gap:12px}
+.mapcard .linkgrid{grid-template-columns:1fr 1fr}
+.pin{width:22px;height:22px;border-radius:50% 50% 50% 0;background:var(--acc);transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 4px 10px rgba(0,0,0,.4)}
+.maplibregl-popup-content{background:var(--panel);color:var(--ink);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
+.maplibregl-popup-tip{display:none}
+.maplibregl-popup-content b{font-family:Fraunces,serif;font-size:16px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:8px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 /* sheet */
@@ -191,7 +211,12 @@ nav.bottom{display:none}
  @keyframes pop{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
  .pagehead h1{font-size:26px}
  .list{grid-template-columns:1fr}
- #map{height:calc(100vh - 250px)}
+ .mapwrap{height:calc(100vh - 200px);height:calc(100dvh - 200px - var(--safe-b));border-radius:14px}
+ body.mapmode main{padding-bottom:calc(80px + var(--safe-b))}
+ .maphint{left:10px;right:56px;transform:none;white-space:normal;text-align:center;font-size:12px}
+ body.mapmode .legend{font-size:11.5px;gap:10px}
+ .mapcard{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:62%}
+ .mapchips{top:62px}
  .grid3{grid-template-columns:1fr 1fr}
  .budget-row{grid-template-columns:1fr 1fr 1fr}
 }
@@ -211,9 +236,14 @@ nav.bottom{display:none}
   <section class="view" id="v-trips"></section>
   <section class="view" id="v-places"></section>
   <section class="view" id="v-map">
-    <div class="pagehead"><div><div class="eyebrow">Your world</div><h1>Map</h1></div>
-      <div class="chips" id="mapChips"></div></div>
-    <div id="map"></div>
+    <div class="mapwrap">
+      <div id="map"></div>
+      <div class="mapsearch"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="mapQ" placeholder="Search anywhere: city, island, cruise port…" autocomplete="off"><div class="mapres" id="mapRes" hidden></div></div>
+      <div class="mapchips chips" id="mapChips"></div>
+      <div class="mapcard" id="mapCard" hidden></div>
+      <div class="maphint" id="mapHint">Tap anywhere on the globe to see how to get there</div>
+    </div>
     <div class="legend"><span><i style="background:#2fb29e"></i>Been there</span><span><i style="background:#e5643f"></i>Wishlist</span><span><i style="background:#e9b44c"></i>Trips</span><span><i style="background:#7c8cff"></i>Cruise ports</span><span><i style="background:#c9cfd8"></i>Home airports</span></div>
   </section>
   <section class="view" id="v-discover"></section>
@@ -225,9 +255,9 @@ nav.bottom{display:none}
 <div class="toast" id="toast"></div>
 <div class="lightbox" id="lightbox"><img alt=""></div>
 <input type="file" id="fileIn" accept="image/*" multiple hidden>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="/starter.js?v=1"></script>
-<script src="/app.js?v=1"></script>
-<script src="/trip.js?v=1"></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script src="/starter.js?v=2"></script>
+<script src="/app.js?v=2"></script>
+<script src="/trip.js?v=2"></script>
 </body>
 </html>
