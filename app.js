@@ -241,7 +241,41 @@ function bestScoreFor(o, month) { if (month) return monthScore(o, month).s; retu
 function nextGoodMonth(o) { const now = new Date().getMonth() + 1; for (let i = 0; i < 12; i++) { const m = (now - 1 + i) % 12 + 1; if (monthScore(o, m).s >= 2) return m; } return null; }
 
 /* ---------- estimates (rough, labeled) ---------- */
-function homePoint(code) { const s = settings(); const c = code || s.from; const ap = HOME_AP.find(a => a.code === c); if (ap) return ap; if (c === 'WAS') return HOME_AP.find(a => a.code === 'DCA'); return HOME_AP[0]; }
+function knownAirports() { return [...HOME_AP, ...((db.meta.settings && db.meta.settings.recentAirports) || [])]; }
+function homePoint(code) { const s = settings(); const c = code || s.from; const ap = knownAirports().find(a => a.code === c); if (ap) return ap; if (c === 'WAS') return HOME_AP.find(a => a.code === 'DCA'); return { code: c, name: c, lat: null, lon: null }; }
+function rememberAirport(a) {
+  if (!a || !a.code || HOME_AP.some(h => h.code === a.code)) return;
+  db.meta.settings = db.meta.settings || Object.assign({}, DEFAULT_SETTINGS);
+  const list = (db.meta.settings.recentAirports || []).filter(x => x.code !== a.code);
+  list.unshift({ code: a.code, name: a.name || a.code, lat: a.lat ?? null, lon: a.lon ?? null });
+  db.meta.settings.recentAirports = list.slice(0, 6); put('meta', 'settings', db.meta.settings);
+}
+// Airport picker: home airports, recently used ones, and a search for any airport or city in the world.
+function airportChips(cur) {
+  const s = settings(); const rec = (s.recentAirports || []).map(a => a.code);
+  const codes = [...s.home, ...rec.filter(c => !s.home.includes(c)), 'WAS'];
+  if (cur && !codes.includes(cur)) codes.splice(s.home.length, 0, cur);
+  return `<div class="chips">${codes.map(c => `<button class="chip${c === cur ? ' on' : ''}" data-ap="${esc(c)}">${c === 'WAS' ? 'All DC airports' : esc(c)}</button>`).join('')}<button class="chip" data-apother>＋ Other airport…</button></div>
+    <div class="apsearch" hidden><input type="search" placeholder="Type a city, airport or 3-letter code" autocomplete="off"><div class="results"></div></div>`;
+}
+function wireAirportPicker(root, onPick) {
+  root.querySelectorAll('[data-ap]').forEach(b => b.onclick = () => onPick(b.dataset.ap));
+  const other = root.querySelector('[data-apother]'); const box = root.querySelector('.apsearch'); if (!other || !box) return;
+  const inp = box.querySelector('input'), out = box.querySelector('.results'); let rows = [], t;
+  other.onclick = () => { box.hidden = false; inp.focus(); };
+  const draw = () => {
+    const q = inp.value.trim().toUpperCase();
+    const manual = /^[A-Z]{3}$/.test(q) && !rows.some(r => r.code === q) ? [{ code: q, name: 'Use code ' + q, city: '', country: '', manual: true }] : [];
+    const all = [...rows, ...manual];
+    out.innerHTML = all.map((r, i) => `<button class="result" data-i="${i}"><span class="grow"><b>${esc(r.code)}</b> · ${esc(r.name)}<br><small>${esc([r.type === 'city' ? 'All airports in ' + r.city : r.city, r.country].filter(Boolean).join(', '))}</small></span><span>›</span></button>`).join('');
+    out.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const r = all[+b.dataset.i]; rememberAirport({ code: r.code, name: r.manual ? r.code : (r.type === 'city' ? r.city + ' (all airports)' : r.name), lat: r.lat, lon: r.lon }); onPick(r.code); };
+  };
+  inp.oninput = () => {
+    clearTimeout(t); const q = inp.value.trim(); if (q.length < 2) { rows = []; draw(); return; }
+    t = setTimeout(async () => { try { const j = await (await fetch('/api/airports?q=' + encodeURIComponent(q))).json(); if (inp.value.trim() === q) { rows = j.results || []; draw(); } } catch (e) { rows = []; draw(); } }, 250);
+    draw();
+  };
+}
 function nearestHome(dest) { let best = null; for (const ap of HOME_AP.filter(a => settings().home.includes(a.code))) { const k = km(ap, dest); if (k != null && (!best || k < best.k)) best = { ap, k }; } return best; }
 function travelHours(dest, type, from) {
   const k = km(homePoint(from), dest); if (k == null) return null;
@@ -614,14 +648,14 @@ function showSpot(o) {
   const ap = o.starterId && SBYID[o.starterId].a ? { code: SBYID[o.starterId].a, k: 0 } : nearestAirport(o);
   const homes = HOME_AP.filter(a => s.home.includes(a.code)).map(a => ({ a, k: km(a, o) })).sort((x, y) => x.k - y.k);
   const from = spotState.from || (homes[0] && homes[0].a.code) || s.from;
-  const k = km(homePoint(from), o) || 0; const miles = Math.round(k * 0.621);
+  const kRaw = km(homePoint(from), o); const k = kRaw || 0; const miles = Math.round(k * 0.621);
   const close = k < 900;
   const hrs = travelHours(o, close ? 'drive' : 'fly', from);
   const e = estimate({ ...o }, { from, type: close ? 'drive' : 'fly', days: spotState.start && spotState.end ? daysBetween(spotState.start, spotState.end) + 1 : 7 });
   const pseudo = { adults: s.adults, kids: s.kids, start: spotState.start, end: spotState.end, type: 'fly', dest: { name: o.name, country: o.country } };
   const port = STARTER.filter(d => d.port).map(d => ({ d, k: km(d, o) })).filter(x => x.k < 60).sort((a, b) => a.k - b.k)[0];
   const where = o.name + (o.country ? ', ' + o.country : '');
-  const r2r = `https://www.rome2rio.com/map/${enc(HOME_CITY[from] || homePoint(from).name)}/${enc(where)}`;
+  const r2r = `https://www.rome2rio.com/map/${enc(HOME_CITY[from] || homePoint(from).name + ' airport')}/${enc(where)}`;
   const pending = o.pending;
   card.hidden = false;
   card.innerHTML = `<button class="iconbtn x" id="spotX" aria-label="Close">✕</button>
@@ -629,9 +663,9 @@ function showSpot(o) {
     <h2>${esc(o.name)}</h2><div class="note">${esc(o.country || (pending ? '' : o.ocean ? 'Open water' : ''))}</div>
     ${o.home ? '<p>This is one of your home airports.</p>' : pending ? '<p class="note">Looking up this spot…</p>' : `<div class="stack" style="margin-top:12px">
     <div id="spotWiki"></div>
-    <div class="kpis"><div class="kpi"><b>${hrs != null ? hrs + ' h' : '—'}</b><span>${close ? 'drive' : 'flight'} from ${esc(from)} (est.)</span></div><div class="kpi"><b>${miles.toLocaleString()} mi</b><span>as the crow flies</span></div><div class="kpi"><b>${money(e.total)}</b><span>rough trip for ${s.adults + s.kids.length}, ${e.days} days</span></div></div>
+    <div class="kpis"><div class="kpi"><b>${hrs != null ? hrs + ' h' : '—'}</b><span>${close ? 'drive' : 'flight'} from ${esc(from)} (est.)</span></div><div class="kpi"><b>${kRaw == null ? '—' : miles.toLocaleString() + ' mi'}</b><span>as the crow flies</span></div><div class="kpi"><b>${money(e.total)}</b><span>rough trip for ${s.adults + s.kids.length}, ${e.days} days</span></div></div>
     <div class="box"><h3>How to get there</h3>
-      <div class="chips" style="margin-bottom:8px">${[...s.home, 'WAS'].map(c => `<button class="chip${c === from ? ' on' : ''}" data-sf="${c}">${c === 'WAS' ? 'All DC' : c}</button>`).join('')}</div>
+      <div class="field" style="margin-bottom:6px">Leaving from</div><div id="spFrom" style="margin-bottom:10px">${airportChips(from)}</div>
       <div class="grid2" style="margin-bottom:8px"><label class="field">Leave<input type="date" id="spS" value="${esc(spotState.start)}"></label><label class="field">Return<input type="date" id="spE" value="${esc(spotState.end)}"></label></div>
       <div class="linkgrid">${flightLinks(pseudo, from, ap && ap.code).map(linkBtn).join('')}${linkBtn({ n: 'Rome2Rio', u: r2r, s: 'Every way there + prices' })}${k < 1600 ? linkBtn({ n: 'Drive', u: `https://www.google.com/maps/dir/?api=1&origin=${enc(HOME_CITY[from] || homePoint(from).name)}&destination=${enc(where)}&travelmode=driving`, s: 'Google Maps' }) : ''}</div>
       <p class="note" style="margin:8px 0 0">${ap ? `Flying into ${esc(ap.code)}${ap.k > 20 ? ` (${Math.round(ap.k * .621)} mi away)` : ''}. ` : 'No big airport on file here, so Google Flights searches by name. '}Live fares show when each site opens${spotState.start ? '' : '; add dates for exact prices'}.</p></div>
@@ -648,7 +682,7 @@ function showSpot(o) {
   card.scrollTop = 0;
   loadClimate(o, () => { const el = $('#spotStrip'); if (el && spot === o) el.innerHTML = monthStrip(o, true); });
   wikiBlurb(o.name, o.country).then(w => { const el = $('#spotWiki'); if (el && w && spot === o) el.innerHTML = `${w.img ? `<div class="hero"><img src="${esc(w.img)}" alt=""></div>` : ''}<p style="margin:0;font-size:14px">${esc(w.text)} <a href="${esc(w.url)}" target="_blank" rel="noopener">Wikipedia</a></p>`; });
-  $$('[data-sf]', card).forEach(b => b.onclick = () => { spotState.from = b.dataset.sf; showSpot(o); });
+  wireAirportPicker($('#spFrom'), c => { spotState.from = c; showSpot(o); });
   $('#spS').onchange = ev => { spotState.start = ev.target.value; if (spotState.end && spotState.end < spotState.start) spotState.end = ''; showSpot(o); };
   $('#spE').onchange = ev => { spotState.end = ev.target.value; showSpot(o); };
   const make = st => o.starterId ? ensurePlace({ starterId: o.starterId }, st) : ensurePlace({ name: o.name, country: o.country, lat: o.lat, lon: o.lon }, st);
@@ -772,7 +806,7 @@ function openSettings() {
       <label class="field">Kids’ ages (comma separated)<input type="text" id="sK" value="${esc(s.kids.join(', '))}" placeholder="e.g. 14, 10"></label></div>
       <p class="note" style="margin:6px 0 0">Every new trip starts with this party; each trip can change it. Deal links send kids’ ages so prices are right.</p></div>
     <div class="box"><h3>Home airports</h3><div class="chips" id="sHome">${HOME_AP.map(a => `<button class="chip${s.home.includes(a.code) ? ' on' : ''}" data-h="${a.code}">${a.code} · ${esc(a.name)}</button>`).join('')}</div>
-      <label class="field" style="margin-top:10px">Default departure<select id="sFrom">${[...HOME_AP.map(a => [a.code, a.code + ' · ' + a.name]), ['WAS', 'WAS · all Washington-area airports']].map(([k, l]) => `<option value="${k}"${k === s.from ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
+      <label class="field" style="margin-top:10px">Default departure<select id="sFrom">${[...knownAirports().map(a => [a.code, a.code + ' · ' + a.name]), ['WAS', 'WAS · all Washington-area airports']].map(([k, l]) => `<option value="${k}"${k === s.from ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
     <div class="box"><h3>Look</h3><div class="seg"><button data-th="dark" class="${s.theme !== 'light' ? 'on' : ''}">Dark</button><button data-th="light" class="${s.theme === 'light' ? 'on' : ''}">Light</button></div></div>
     <div class="box"><h3>Backup</h3><div class="row"><button class="btn sm" id="sExp">Download backup (.json)</button><label class="btn sm ghost">Restore from backup<input type="file" id="sImp" accept="application/json" hidden></label></div>
       <p class="note" style="margin:6px 0 0">Photos stored in the cloud aren’t inside the backup file.</p></div>

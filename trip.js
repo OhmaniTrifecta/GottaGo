@@ -157,7 +157,7 @@ function tabOverview(t, body) {
       <div class="field" style="margin-top:10px">Ports of call</div>
       <div class="chips" id="tCalls" style="margin-top:6px">${calls.filter(d => t.cruise.calls.includes(d.id) || ((km(t.dest, d) || 0) < 3200 && (!t.cruise.line || (d.lines || []).includes(t.cruise.line)))).map(d => `<button class="chip${t.cruise.calls.includes(d.id) ? ' on' : ''}" data-call="${d.id}">${esc(d.n)}</button>`).join('')}</div></div>` : ''}
     <div class="box"><h3>Who’s going</h3><div class="grid2"><label class="field">Adults<input type="number" id="tA" min="1" max="9" value="${t.adults}"></label><label class="field">Kids’ ages<input type="text" id="tK" value="${esc((t.kids || []).join(', '))}" placeholder="none"></label></div></div>
-    <div class="box"><h3>From</h3><div class="chips" id="tFrom">${[...settings().home, 'WAS'].map(c => `<button class="chip${t.from === c ? ' on' : ''}" data-fr="${c}">${c === 'WAS' ? 'All DC airports' : c}</button>`).join('')}</div>
+    <div class="box"><h3>${t.type === 'drive' ? 'Starting near' : 'Leaving from'}</h3><div id="tFrom">${airportChips(t.from)}</div>
       ${t.type !== 'cruise' ? `<div class="row" style="margin-top:10px"><label class="field" style="flex:1">Destination airport code<input type="text" id="tAp" maxlength="4" style="text-transform:uppercase" value="${esc(t.dest.airport || '')}" placeholder="e.g. LIS"></label></div>` : ''}</div>
     <div class="kpis">
       <div class="kpi"><b>${money(c.total)}</b><span>${c.src === 'planned' ? 'planned budget' : c.src === 'deals + estimate' ? 'saved deals + estimate' : 'rough estimate'}</span></div>
@@ -184,7 +184,7 @@ function tabOverview(t, body) {
   $$('[data-call]').forEach(b => b.onclick = () => { const c = b.dataset.call; t.cruise.calls = t.cruise.calls.includes(c) ? t.cruise.calls.filter(x => x !== c) : [...t.cruise.calls, c]; b.classList.toggle('on'); saveTrip(t); });
   $('#tA').onchange = e => { t.adults = Math.max(1, Math.min(9, +e.target.value || 1)); saveTrip(t); re(); };
   $('#tK').onchange = e => { t.kids = e.target.value.split(/[,\s]+/).map(x => parseInt(x, 10)).filter(x => x >= 0 && x < 18); saveTrip(t); re(); };
-  $$('[data-fr]').forEach(b => b.onclick = () => { t.from = b.dataset.fr; saveTrip(t); re(); });
+  wireAirportPicker($('#tFrom'), c => { t.from = c; saveTrip(t); re(); });
   if ($('#tAp')) $('#tAp').onchange = e => { t.dest.airport = e.target.value.trim().toUpperCase(); saveTrip(t); const p = db.places[t.placeId]; if (p && !p.airport) { p.airport = t.dest.airport; put('places', p.id, p); } };
   $('#tH').onchange = e => { t.travelHrs = e.target.value === '' ? null : +e.target.value; saveTrip(t); re(); };
   $$('[data-sts]').forEach(b => b.onclick = () => { t.status = b.dataset.sts; saveTrip(t); $$('[data-sts]').forEach(x => x.classList.toggle('on', x === b)); if (t.status === 'done') markVisited(t); });
@@ -236,9 +236,10 @@ function tabGetting(t, body) {
     html += `<div class="box"><h3>Find sailings from ${esc(t.dest.name)}</h3><div class="linkgrid">${cl.map(l => linkBtn(l)).join('')}</div>
       <p class="note" style="margin:8px 0 0">Each link searches that line’s sailings${t.start ? ' for ' + MONTHS_L[parseD(t.start).getMonth()] : ''}. Line sites: ${cl.map(l => `<a href="${esc(l.site)}" target="_blank" rel="noopener">${esc(l.n)}</a>${l.club ? ` (sign in for ${esc(l.club)} offers)` : ''}`).join(', ')}.</p></div>`;
     html += dealsBox(t, 'cruiseDeals', CRUISE_SITES, 'cruise');
-    const hp = nearestHome(t.dest);
-    if (hp && hp.k < 400) html += `<div class="box"><h3>Getting to the port</h3><p style="margin:0">${esc(t.dest.name)} is about ${Math.round(hp.k * 0.62 * 1.25)} miles by road from ${hp.ap.code}.</p><div class="linkgrid" style="margin-top:8px">${linkBtn({ n: 'Driving directions', u: `https://www.google.com/maps/dir/?api=1&origin=${enc(hp.ap.name + ' airport')}&destination=${enc(t.dest.name + ', ' + t.dest.country)}`, s: 'Google Maps' })}</div></div>`;
-    else html += `<div class="box"><h3>Flights to the port</h3><div class="linkgrid">${flightLinks({ ...t, end: t.end }, t.from, d && d.a).map(linkBtn).join('')}</div><p class="note" style="margin:8px 0 0">Fly in the day before you sail.</p></div>` + dealsBox(t, 'flightDeals', FLIGHT_SITES, 'flight');
+    const hpt = homePoint(t.from); const kk = km(hpt, t.dest);
+    const pick = `<div class="field" style="margin:12px 0 6px">Leaving from</div><div id="tAlt">${airportChips(t.from)}</div>`;
+    if (kk != null && kk < 400) html += `<div class="box"><h3>Getting to the port</h3><p style="margin:0">${esc(t.dest.name)} is about ${Math.round(kk * 0.62 * 1.25)} miles by road from ${esc(hpt.name)}.</p><div class="linkgrid" style="margin-top:8px">${linkBtn({ n: 'Driving directions', u: `https://www.google.com/maps/dir/?api=1&origin=${enc(hpt.name + ' airport')}&destination=${enc(t.dest.name + ', ' + t.dest.country)}`, s: 'Google Maps' })}</div>${pick}</div>`;
+    else html += `<div class="box"><h3>Flights to the port</h3><div class="linkgrid">${flightLinks({ ...t, end: t.end }, t.from, d && d.a).map(linkBtn).join('')}</div><p class="note" style="margin:8px 0 0">Fly in the day before you sail.</p>${pick}</div>` + dealsBox(t, 'flightDeals', FLIGHT_SITES, 'flight');
   } else if (t.type === 'drive') {
     html += `<div class="box"><h3>Drive</h3><div class="linkgrid">${linkBtn({ n: 'Google Maps directions', u: driveLink(t), s: 'From ' + homePoint(t.from).name })}</div></div>`;
     html += dealsBox(t, 'flightDeals', ['Rental car', 'Gas', 'Tolls', 'Other'], 'travel');
@@ -247,16 +248,16 @@ function tabGetting(t, body) {
     html += dealsBox(t, 'flightDeals', ['Amtrak', 'Rail operator', 'Other'], 'train');
   } else {
     const origins = t.from === 'WAS' ? ['WAS'] : [t.from];
-    html += `<div class="box"><h3>Flights ${esc(t.from)} → ${esc(t.dest.airport || t.dest.name)}</h3>
+    html += `<div class="box"><h3>Flights ${esc(t.from === 'WAS' ? 'DC area' : t.from)} → ${esc(t.dest.airport || t.dest.name)}</h3>
       ${t.start ? '' : '<p class="note" style="margin:0 0 8px">Add dates on Overview for exact links.</p>'}
       ${t.dest.airport ? '' : '<p class="note" style="margin:0 0 8px">Add the destination airport code on Overview to get Skyscanner and Kayak links too.</p>'}
       ${origins.map(o => `<div class="linkgrid">${flightLinks(t, o, t.dest.airport).map(linkBtn).join('')}</div>`).join('')}
-      <div class="chips" style="margin-top:10px">${[...settings().home, 'WAS'].filter(c => c !== t.from).map(c => `<button class="chip" data-alt="${c}">Try from ${c === 'WAS' ? 'all DC airports' : c}</button>`).join('')}</div>
+      <div class="field" style="margin-top:12px;margin-bottom:6px">Leaving from</div><div id="tAlt">${airportChips(t.from)}</div>
       <p class="note" style="margin:8px 0 0">${t.adults} adult${t.adults > 1 ? 's' : ''}${(t.kids || []).length ? ' + kids aged ' + t.kids.join(' and ') : ''}. Prices show on each site; GottaGo doesn’t pay for live price feeds.</p></div>`;
     html += '<div id="tripFares"></div>' + dealsBox(t, 'flightDeals', FLIGHT_SITES, 'flight');
   }
   body.innerHTML = html + '</div>';
-  $$('[data-alt]', body).forEach(b => b.onclick = () => { t.from = b.dataset.alt; saveTrip(t); redraw(); });
+  if ($('#tAlt')) wireAirportPicker($('#tAlt'), c => { t.from = c; saveTrip(t); redraw(); });
   wireDeals(t, 'flightDeals', redraw);
   wireDeals(t, 'cruiseDeals', redraw);
   if ($('#tripFares')) fareBox($('#tripFares'), { from: t.from, to: t.dest.airport, toName: t.dest.name, start: t.start, end: t.end, adults: t.adults, kids: t.kids, url: flightLinks(t, t.from, t.dest.airport)[0].u });
